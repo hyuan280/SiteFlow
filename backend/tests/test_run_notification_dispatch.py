@@ -848,8 +848,8 @@ def test_http_investigation_attaches_only_its_source_job_screenshot(
     summary = promote(context)
     requests = []
 
-    def capture_request(self, method, url, *, files, headers):
-        requests.append(dict(files))
+    def capture_request(self, method, url, **kwargs):
+        requests.append(kwargs)
         return Mock(status_code=200, raise_for_status=Mock())
 
     monkeypatch.setattr("app.services.notifications.httpx.Client.request", capture_request)
@@ -883,13 +883,16 @@ def test_http_investigation_attaches_only_its_source_job_screenshot(
     dispatcher.dispatch_pending()
 
     assert len(requests) == 1
-    fields = requests[0]
-    assert fields["event"] == (None, "assistant.investigation")
-    assert summary in fields["content"][1]
     if has_source_image:
+        fields = dict(requests[0]["files"])
+        assert fields["event"] == (None, "assistant.investigation")
+        assert summary in fields["content"][1]
         assert fields["attachment"] == (f"run-{run_id}-job-{job_id}.png", image, "image/png")
     else:
-        assert "attachment" not in fields
+        assert "files" not in requests[0]
+        payload = requests[0]["json"]
+        assert payload["event"] == "assistant.investigation"
+        assert summary in payload["content"] and "attachment" not in payload
 
 
 @pytest.mark.parametrize("channel", ["email", "http"])

@@ -741,9 +741,11 @@ def test_http_notification_sends_configured_multipart_fields(client: TestClient,
         session.commit()
         service = NotificationService(session, settings, client.app.state.crypto)
         assert service.send_run(run_id)[0].ok
-        run_parts = parts(requests.pop())
-        assert json.loads(run_parts["run"].get_payload(decode=True))["run_id"] == run_id
-        assert "message" in run_parts and "attachment" not in run_parts
+        request = requests.pop()
+        assert request.headers["content-type"] == "application/json"
+        run_payload = json.loads(request.content)
+        assert run_payload["run"]["run_id"] == run_id
+        assert "message" in run_payload and "attachment" not in run_payload
 
     response = client.put("/api/v1/notifications/http", json={"image_field": "none"})
     assert response.status_code == 200, response.text

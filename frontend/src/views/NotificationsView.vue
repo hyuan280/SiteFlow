@@ -988,7 +988,7 @@ onMounted(() => {
                   <el-option label="attachment" value="attachment" />
                 </el-select>
                 <span class="muted field-hint">
-                  选择图片字段后自动使用 multipart/form-data。正式通知中，仅助手调查通知可附带一张失败截图。
+                  有图片时使用 multipart/form-data，无图片时使用 JSON。正式通知中，仅助手调查通知可附带一张失败截图。
                 </span>
                 <span v-if="settings?.http.image_field.error" class="error">{{ settings.http.image_field.error }}</span>
               </el-form-item>

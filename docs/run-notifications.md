@@ -39,8 +39,8 @@ frozen at registration in a `ready` intent. Dispatch uses that snapshot rather
 than rereading later model results or settings. A task that needs a model turn
 therefore already has the reviewing annotation in its frozen event.
 
-Original task notifications have no image attachment. For HTTP targets with an
-image field configured, they use `multipart/form-data` without a file part.
+Original HTTP task notifications use JSON without an image attachment, even if
+an HTTP image field is configured.
 
 ## Separate Takeover Result Notification
 

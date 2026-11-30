@@ -1175,9 +1175,19 @@ class NotificationService:
 
         headers = {"User-Agent": "SiteFlow-Notifier/1.0", **values.get("headers", {})}
         image_field = values.get("image_field", "none")
+        image = None
+        if image_field != "none":
+            run_id = event["run_id"]
+            if payload["event"] == "assistant.investigation":
+                image = self._http_job_screenshot(run_id, event["job_id"])
+            elif run_id == 0:  # The synthetic event used by test_channel.
+                try:
+                    image = (HTTP_TEST_IMAGE_PATH.name, HTTP_TEST_IMAGE_PATH.read_bytes())
+                except OSError as exc:
+                    raise NotificationDeliveryError("无法读取内置通知测试图片") from exc
+
         request_body: dict[str, Any]
-        if image_field == "none":
-            headers = {"Content-Type": "application/json", **headers}
+        if image is None:
             request_body = {"json": payload}
         else:
             # Let httpx generate Content-Type with the matching multipart boundary.
@@ -1186,18 +1196,8 @@ class NotificationService:
             for key, value in payload.items():
                 field_value = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
                 parts.append((key, (None, field_value)))
-            run_id = event["run_id"]
-            image = None
-            if payload["event"] == "assistant.investigation":
-                image = self._http_job_screenshot(run_id, event["job_id"])
-            elif run_id == 0:  # The synthetic event used by test_channel.
-                try:
-                    image = (HTTP_TEST_IMAGE_PATH.name, HTTP_TEST_IMAGE_PATH.read_bytes())
-                except OSError as exc:
-                    raise NotificationDeliveryError("无法读取内置通知测试图片") from exc
-            if image is not None:
-                filename, content = image
-                parts.append((image_field, (filename, content, "image/png")))
+            filename, content = image
+            parts.append((image_field, (filename, content, "image/png")))
             request_body = {"files": parts}
         with httpx.Client(timeout=float(values["timeout_seconds"])) as client:
             response = client.request(
