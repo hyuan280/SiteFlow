@@ -89,6 +89,15 @@ CF_ELEMENT_VISIBLE_SCRIPT = """(element) => {
     if (node) throw new Error('CF visibility depth exceeded');
     return true;
 }"""
+CF_START_LAZY_FRAME_SCRIPT = """(element) => {
+    if (element.localName !== 'iframe' || element.loading !== 'lazy'
+        || !element.getAttribute('src') || element.hasAttribute('srcdoc')) return false;
+    const target = new URL(element.src);
+    if (!['http:', 'https:'].includes(target.protocol)
+        || target.origin !== element.ownerDocument.location.origin) return false;
+    element.loading = 'eager';
+    return true;
+}"""
 CF_VISIBLE_MARKER_SCRIPT = "() => {" + CF_DOM_SCAN_SCRIPT + """
     const visible = """ + CF_ELEMENT_VISIBLE_SCRIPT + """;
     for (const element of elements) {
@@ -683,7 +692,13 @@ async def _page_text(page: Any, *, strict: bool = False) -> str:
     return "\n".join(parts).casefold()
 
 
-async def _cf_page_state(page: Any) -> dict[str, Any]:
+async def _cf_page_state(
+    page: Any,
+    *,
+    log: Callable[[str, str], None] | None = None,
+    phase: str = "page_check",
+    logged_failures: set[tuple[str, str]] | None = None,
+) -> dict[str, Any]:
     marker: bool | None = False
     dom_marker: bool | None = False
     frame_challenge = False
@@ -692,18 +707,35 @@ async def _cf_page_state(page: Any) -> dict[str, Any]:
     token_readable = text_readable = True
     marker_readable = True
     parts: list[str] = []
+
+    def log_read_failure(frame_label: str, operation: str, started: float, error: Exception) -> None:
+        if log is None or logged_failures is None:
+            return
+        key = (frame_label, operation)
+        if key in logged_failures or len(logged_failures) >= 12:
+            return
+        logged_failures.add(key)
+        elapsed_ms = round((time.monotonic() - started) * 1000)
+        # Browser exception messages can contain URLs and page data.
+        log("WARN", f"Cloudflare 页面读取失败：phase={phase}, frame={frame_label}, "
+            f"operation={operation}, elapsed_ms={elapsed_ms}, error={type(error).__name__}")
+
+    started = time.monotonic()
     try:
         # Health/state reads must not run the SDK's humanized action pipeline.
         title = await asyncio.wait_for(page.title(), timeout=FRAME_OP_TIMEOUT_SECONDS)
         if not isinstance(title, str):
             raise ValueError("Invalid CF page title")
         parts.append(title)
-    except Exception:
+    except Exception as error:
+        log_read_failure("main", "title", started, error)
         text_readable = False
+    started = time.monotonic()
     try:
         main_frame = getattr(page, "main_frame", page)
         frames = [frame for frame in page.frames if frame is not main_frame]
-    except Exception:
+    except Exception as error:
+        log_read_failure("main", "list_frames", started, error)
         frames = []
         marker = None
         marker_readable = False
@@ -713,9 +745,15 @@ async def _cf_page_state(page: Any) -> dict[str, Any]:
         marker = None
         marker_readable = False
         text_readable = token_readable = False
-    for frame in [page, *frames]:
+    for index, frame in enumerate([page, *frames]):
+        frame_label = "main" if index == 0 else f"child[{index}]"
         if frame is not page:
             # A child can have a layout box even when its outer iframe is hidden.
+            started = time.monotonic()
+            try:
+                pending_navigation = frame.url == ""
+            except Exception:
+                pending_navigation = False  # The URL check below records the failure.
             try:
                 ancestors = []
                 ancestor = frame
@@ -731,6 +769,11 @@ async def _cf_page_state(page: Any) -> dict[str, Any]:
                         visible = await asyncio.wait_for(element.evaluate(CF_ELEMENT_VISIBLE_SCRIPT), timeout=FRAME_OP_TIMEOUT_SECONDS)
                         if type(visible) is not bool:
                             raise ValueError("Invalid CF frame visibility")
+                        if visible and ancestor is frame and pending_navigation:
+                            # The parent element is readable before the child has an execution context.
+                            if await asyncio.wait_for(element.evaluate(CF_START_LAZY_FRAME_SCRIPT), timeout=FRAME_OP_TIMEOUT_SECONDS):
+                                if log is not None:
+                                    log("INFO", f"Cloudflare 页面检查：已启动同源懒加载 iframe，frame={frame_label}")
                     finally:
                         await element.dispose()
                     if not visible:
@@ -738,42 +781,51 @@ async def _cf_page_state(page: Any) -> dict[str, Any]:
                 if not visible:
                     frames_hidden += 1
                     continue
-            except Exception:
+            except Exception as error:
+                log_read_failure(frame_label, "frame_visibility", started, error)
                 frames_unreadable += 1
                 marker_readable = False
                 marker = None if marker is not True else True
                 text_readable = token_readable = False
                 continue
             frames_checked += 1
+            started = time.monotonic()
             try:
                 url = str(frame.url).casefold()
                 if "challenges.cloudflare.com" in url or "challenge-platform" in url:
                     frame_challenge = True
                     marker = True
-            except Exception:
+            except Exception as error:
+                log_read_failure(frame_label, "frame_url", started, error)
                 marker_readable = False
                 marker = None if marker is not True else True
+        started = time.monotonic()
         try:
             found = await asyncio.wait_for(frame.evaluate(CF_VISIBLE_MARKER_SCRIPT), timeout=FRAME_OP_TIMEOUT_SECONDS)
             if type(found) is not bool:
                 raise ValueError("Invalid CF marker result")
             if found:
                 marker = dom_marker = True
-        except Exception:
+        except Exception as error:
+            log_read_failure(frame_label, "dom_marker", started, error)
             marker_readable = False
             marker = None if marker is not True else True
             dom_marker = None if dom_marker is not True else True
+        started = time.monotonic()
         try:
             length = await asyncio.wait_for(frame.evaluate(CF_TOKEN_LENGTH_SCRIPT), timeout=FRAME_OP_TIMEOUT_SECONDS)
             token_length = max(token_length, int(length))
-        except Exception:
+        except Exception as error:
+            log_read_failure(frame_label, "token_length", started, error)
             token_readable = False
+        started = time.monotonic()
         try:
             text = await asyncio.wait_for(frame.evaluate(CF_PAGE_TEXT_SCRIPT), timeout=FRAME_OP_TIMEOUT_SECONDS)
             if not isinstance(text, str):
                 raise ValueError("Invalid CF page text")
             parts.append(text)
-        except Exception:
+        except Exception as error:
+            log_read_failure(frame_label, "body_text", started, error)
             text_readable = False
     text = "\n".join(parts).casefold()
     challenge_words = (
@@ -1299,6 +1351,7 @@ async def _run_turnstile_detection(
     low_confidence_count = 0
     low_confidence_url: str | None = None
     low_confidence_since: float | None = None
+    logged_failures: set[tuple[str, str]] = set()
 
     def observe_completion_token(state):
         nonlocal clicked_page_challenge, token_empty_after_click, fresh_token_after_click
@@ -1332,7 +1385,7 @@ async def _run_turnstile_detection(
         if cancel is not None and cancel.is_set():
             return "canceled", "已取消", {}
         diagnostics["phase"] = "page_check"
-        state = await _cf_page_state(page)
+        state = await _cf_page_state(page, log=log, phase="page_check", logged_failures=logged_failures)
         diagnostics["page"] = {key: state[key] for key in ("marker", "dom_marker", "frame_challenge", "frames_checked", "frames_hidden", "frames_unreadable", "challenge_text", "url_challenge", "text_readable")}
         current_url = _cf_url_key(getattr(page, "url", ""))
         token_length = int(state.get("token_length") or 0)
@@ -1481,7 +1534,7 @@ async def _run_turnstile_detection(
                     reported_state = last_state
                 # Navigation or widget rendering may occur during inference.
                 diagnostics["phase"] = "page_recheck"
-                state = await _cf_page_state(page)
+                state = await _cf_page_state(page, log=log, phase="page_recheck", logged_failures=logged_failures)
                 diagnostics["page"] = {key: state[key] for key in ("marker", "dom_marker", "frame_challenge", "frames_checked", "frames_hidden", "frames_unreadable", "challenge_text", "url_challenge", "text_readable")}
                 has_cf = bool(
                     state["marker"] or state["challenge_text"] or state["url_challenge"]

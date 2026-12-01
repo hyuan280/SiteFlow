@@ -91,6 +91,21 @@ def test_dom_marker_variants(html, expected):
     asyncio.run(run())
 
 
+def test_state_starts_pending_same_origin_lazy_frame_and_reads_it():
+    async def run():
+        url = "https://site.test/embedded"
+        html = f'<div style="height:10000px"></div><iframe loading="lazy" src="{url}"></iframe>'
+        async with dom_page(html, documents={url: "<body>Verify you are human</body>"}) as page:
+            assert page.frames[1].url == ""
+            state = await executor._cf_page_state(page)
+            assert await page.locator("iframe").get_attribute("loading") == "eager"
+            assert state["frames_checked"] == 1
+            assert state["text_readable"] is True
+            assert state["challenge_text"] is True
+
+    asyncio.run(run())
+
+
 @pytest.mark.parametrize("device_scale_factor,native,page_scale", [
     (1, False, 1), (2, False, 1), (2, True, 1), (1, False, 1.25),
 ])
