@@ -619,6 +619,12 @@ class AssistantWorkflows:
                     return result
                 await asyncio.sleep(1)
         except WorkflowDenied as exc:
+            if str(exc) == "proposal_questions_unresolved":
+                return {"ok": False, "code": str(exc), "notice": (
+                    "This stored proposal has unresolved_questions and cannot be imported. "
+                    "Resolve real save blockers. If the entries are only non-blocking runtime verification, "
+                    "keep them in explanation, submit a new proposal, and use its new ID."
+                )}
             return {"ok": False, "code": str(exc)}
         except WorkflowError as exc:
             return {"ok": False, "code": "workflow_invalid", "diagnostics": public_diagnostics(exc.diagnostics)}

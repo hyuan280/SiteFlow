@@ -64,13 +64,14 @@ def call(tools, name, arguments=None):
     return asyncio.run(tools.dispatch(name, arguments or {}))
 
 
-def submit(tools, draft=None):
+def submit(tools, draft=None, *, explanation="Observed page workflow", unresolved_questions=()):
     draft = deepcopy(draft or DRAFT)
     for step in draft["steps"]:
         assert call(tools, "get_feature_schema", {"feature_type": step["feature_type"]})["ok"]
     result = call(tools, "submit_workflow_draft", {
-        "draft": draft, "explanation": "Observed page workflow", "unresolved_questions": []})
+        "draft": draft, "explanation": explanation, "unresolved_questions": list(unresolved_questions)})
     assert result.get("ok"), result
+    assert result["blocked_by_unresolved_questions"] is bool(unresolved_questions)
     manager = tools.manager
     with manager.session_factory() as db:
         data = manager._decrypt(db.get(AssistantSession, tools.session_id))
@@ -86,6 +87,24 @@ def import_draft(tools, draft=None):
     result = call(tools, "import_workflow_draft", {"proposal_message_id": message_id})
     assert result.get("ok"), result
     return result, message_id
+
+
+def test_import_distinguishes_save_blockers_from_pending_runtime_verification(context):
+    tools = configure(context)
+    note = "The saved workflow has not been run."
+    blocked_id = submit(tools, unresolved_questions=[note])
+    blocked = call(tools, "import_workflow_draft", {"proposal_message_id": blocked_id})
+    assert blocked["code"] == "proposal_questions_unresolved"
+    assert "submit a new proposal" in blocked["notice"]
+    with tools.manager.session_factory() as db:
+        assert db.scalar(select(Site.id)) is None
+
+    corrected_id = submit(tools, explanation=note)
+    assert corrected_id != blocked_id
+    saved = call(tools, "import_workflow_draft", {"proposal_message_id": corrected_id})
+    assert saved["ok"], saved
+    with tools.manager.session_factory() as db:
+        assert db.scalar(select(Run.id)) is None
 
 
 def make_site(context, **changes):

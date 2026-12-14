@@ -184,6 +184,9 @@ def reuse_completed(db, manager, action):
         return False
     now = _now().astimezone(timezone.utc)
     ttl_days = TakeoverSettingsService(db).view().values.conclusion_ttl_days
+    # A conclusion reached without write authority must not satisfy a newly
+    # authorized repair. Previous autofix attempts keep their normal TTL.
+    reusable_modes = ("autofix",) if action.mode == "autofix" else ("analysis", "autofix")
     rows = db.execute(select(AssistantTakeoverAction, AssistantTakeoverConclusion).join(
         TakeoverFailureSignature, TakeoverFailureSignature.action_id == AssistantTakeoverAction.id,
     ).join(AssistantTakeoverConclusion,
@@ -203,6 +206,7 @@ def reuse_completed(db, manager, action):
         AssistantTakeoverAction.site_history_key == action.site_history_key,
         AssistantTakeoverAction.site_origin == action.site_origin,
         AssistantTakeoverAction.source_fingerprint == action.source_fingerprint,
+        AssistantTakeoverAction.mode.in_(reusable_modes),
         AssistantTakeoverAction.status.in_(("completed_analysis", "updated")),
     ).order_by(AssistantTakeoverConclusion.created_at.desc(), AssistantTakeoverAction.id))
     for source, conclusion in rows:

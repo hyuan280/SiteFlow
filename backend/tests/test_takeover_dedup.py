@@ -491,18 +491,27 @@ def test_scope_and_signature_version_boundaries(ctx, monkeypatch, change):
     runtime.assert_called_once()
 
 
-def test_mode_change_does_not_reanalyze_identical_version(ctx, monkeypatch):
-    grant(ctx)
+@pytest.mark.parametrize("planner", ["reconcile", "notification"])
+@pytest.mark.parametrize("source_mode,current_mode,reused", [
+    ("analysis", "autofix", False),
+    ("autofix", "analysis", True),
+    ("autofix", "autofix", True),
+])
+def test_analysis_only_cannot_satisfy_newly_authorized_repair(
+    ctx, monkeypatch, planner, source_mode, current_mode, reused,
+):
+    grant(ctx, mode=source_mode)
     source, _, _ = failure(ctx)
     complete(ctx, source)
-    grant(ctx, mode="autofix")
-    current, _, _ = failure(ctx)
+    grant(ctx, mode=current_mode)
+    current, _, _ = failure(ctx, planner=planner)
     runtime = no_runtime(ctx, monkeypatch)
     asyncio.run(ctx[0].process_one())
-    runtime.assert_not_called()
+    assert runtime.call_count == (0 if reused else 1)
     with ctx[1].session_factory() as db:
         action = db.get(AssistantTakeoverAction, current)
-        assert action.mode == "autofix" and action.status == "reused"
+        assert action.mode == current_mode and action.status == ("reused" if reused else "queued")
+        assert (db.get(TakeoverDedupLink, current) is not None) is reused
 
 
 def test_current_uncertainty_does_not_block_harmless_proven_reuse(ctx, monkeypatch):

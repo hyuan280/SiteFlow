@@ -385,6 +385,44 @@ def test_analysis_direct_import_denied_without_dispatch_gate(ctx):
     assert result == {"ok": False, "code": "takeover_write_denied"}
 
 
+@pytest.mark.parametrize("mode", ["analysis", "autofix"])
+def test_inherited_login_selector_repair_is_local_and_does_not_run(ctx, mode):
+    _, manager, _ = ctx
+    old_login = {"username_selector": ["#username"], "password_selector": ["#password"],
+                 "submit_selector": ["#login"], "success_selector": ["#account"]}
+    with manager.session_factory() as db:
+        service = WorkflowService(db, manager.settings, manager.crypto)
+        template = service.create_template(TemplateWrite(name="Shared login", steps=[{
+            "step_key": "login", "feature_type": "auth.form_login", "config": old_login,
+        }]))
+        site = service.create_site(SiteWrite(name="Redesigned site", base_url="https://example.com/",
+                                             template_id=template.id, **DRAFT))
+    ctx = (*ctx[:2], site.id)
+    grant(ctx, mode=mode, live_access=True)
+    failed_job(ctx)
+    tools, _ = tools_for(ctx)
+    changed = {"username_selector": ["form input[autocomplete='username']"],
+               "password_selector": ["form input[type='password'][autocomplete='current-password']"],
+               "submit_selector": ["form button[type='submit']"]}
+    draft = {**DRAFT, "steps": [*DRAFT["steps"], {
+        "step_key": "login", "feature_type": "auth.form_login", "config": changed,
+    }]}
+    for step in draft["steps"]:
+        assert asyncio.run(tools.dispatch("get_feature_schema", {"feature_type": step["feature_type"]}))["ok"]
+    validated = asyncio.run(tools.dispatch("validate_workflow_draft", {"draft": draft}))
+    assert validated["ok"], validated
+    proposal_id = submit(tools, draft)
+    result = asyncio.run(tools.dispatch("import_workflow_draft", {"proposal_message_id": proposal_id}))
+    assert result["ok"] is (mode == "autofix"), result
+    with manager.session_factory() as db:
+        service = WorkflowService(db, manager.settings, manager.crypto)
+        login = next(step for step in service.resolve_site(site.id).steps if step.step_key == "login")
+        expected = {**old_login, **changed} if mode == "autofix" else old_login
+        assert {key: login.config[key] for key in old_login} == expected
+        assert db.get(Site, site.id).template_id == template.id
+        assert db.scalar(select(func.count()).select_from(Run)) == 1
+
+
 def test_autofix_bound_import_receipt_preserves_metadata_and_never_runs(ctx):
     grant(ctx, mode="autofix")
     job_id, run_id = failed_job(ctx)

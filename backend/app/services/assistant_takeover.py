@@ -1021,14 +1021,16 @@ class AssistantTakeover:
                "earlier findings and obtain fresh evidence as needed. Do not replay earlier actions/imports.\n"
                if continuing else "- Start today's investigation; establish the current source facts.\n")
             + "- Inspect safe source results/logs and bound-site configuration; diagnose from evidence. "
-            "`waiting_human` means human attention, not necessarily a failed action. Do not resume the source run.\n\n"
+               "Identify the first blocked transition and pursue the smallest evidence-backed repair. "
+               "`waiting_human` means human attention, not necessarily a failed action. Do not resume the source run.\n\n"
             "## Current Permissions\n"
             "- Delegation permits sending this source's diagnostic logs/images to the provider. "
             "Scope artifact listing to both `run_id` and `job_id`.\n"
             "- No workflow reruns, uncertain-action retries, permission popups, or changes to scheduling, "
-            "credentials, lanes, global settings or templates. Stop on uncertainty.\n"
+               "credentials, lanes, global settings or templates. Stop uncertain mutations; "
+               "continue safe observation or historical analysis when available.\n"
             + ("- Live access: same-origin browsing/observations, vision-supported screenshots and supported "
-               "single steps (login, challenges, sign/click), subject to host guards. No POST steps. "
+               "single steps (login, challenges, sign/click), subject to host guards. No post-category steps. "
                "Live actions may change the website; use only the saved interaction/proxy policy, no fallback.\n"
                "- `browser_open` may remain queued up to 20 minutes: await that call, do not retry/repeat it "
                "or treat queuing as unavailability. Browser lifetime starts on admission; the host closes "
@@ -1037,10 +1039,11 @@ class AssistantTakeover:
             + ("- Autofix: inspect schemas, validate/submit a proposal and import that exact stored proposal "
                "once into the bound site when host guards permit. Do not run it.\n"
                if mode == "autofix" else
-               "- Analysis only: schemas and validated proposals are allowed; no imports or saving.\n")
+               "- Analysis only: when the evidence supports a repair, validate and submit a concrete "
+               "proposal for review; no imports or saving.\n")
             + "\n## Conclusion\n"
             "- Call `submit_takeover_conclusion` with at most 240 characters of plain text, no Markdown "
-            "or reasoning. State the finding and whether a fix was actually saved.\n"
+            "or reasoning. State the blocker and repair status: no draft, validated draft, or saved workflow.\n"
             "- Then explain the evidence, actions and limitations to the user. Do not claim fixes, "
             "execution or browser availability without evidence.\n\n"
             "## Historical Repairs\n"

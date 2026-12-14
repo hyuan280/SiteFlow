@@ -155,7 +155,10 @@ class SubmitWorkflowDraftArgs(ValidateWorkflowDraftArgs):
     explanation: str = Field(min_length=1, max_length=4000)
     unresolved_questions: list[
         Annotated[str, StringConstraints(min_length=1, max_length=1000)]
-    ] = Field(max_length=20, description="Remaining questions; use an empty array if none.")
+    ] = Field(max_length=20, description=(
+        "Questions that must be resolved before saving this draft; any entry blocks assistant import. "
+        "Use an empty array when none remain. Put non-blocking runtime verification still pending in explanation."
+    ))
 
 
 def _strip_schema_annotations(schema: dict[str, Any] | bool) -> None:

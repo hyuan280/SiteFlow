@@ -206,7 +206,7 @@ onBeforeUnmount(invalidate);
       <p class="muted" data-testid="takeover-scope">{{ scopeLabel }}</p>
       <el-form-item label="最多尝试次数（1..3）"><el-input v-model="draft.max_attempts" inputmode="numeric" aria-label="最多尝试次数" /></el-form-item>
       <el-form-item label="结论复用有效期（1..30 天，默认 7 天）"><el-input v-model="draft.conclusion_ttl_days" type="number" min="1" max="30" step="1" inputmode="numeric" aria-label="结论复用有效期（天）" /></el-form-item>
-      <p class="muted">同配置同故障结论仅在有效期内可复用，过期后遇新合格失败重新调查；历史保留。修改有效期仅影响后续复用判断，不自动重查旧任务；复用不会延长原结论有效期。</p>
+      <p class="muted">同配置同故障结论仅在有效期内可复用，过期后遇新合格失败重新调查；历史保留。修改有效期仅影响后续复用判断，不自动重查旧任务；复用不会延长原结论有效期。启用自动修复后，新失败不复用仅分析模式的结论。</p>
       <p v-if="!values" class="error-text" role="alert">请选择有效模式、站点、1..3 的整数尝试次数及 1..30 天的整数结论复用有效期。</p>
     </el-form>
     <p v-if="error" class="error-text" role="alert">{{ error }}</p>

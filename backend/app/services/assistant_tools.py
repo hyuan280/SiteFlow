@@ -353,7 +353,8 @@ class AssistantTools:
                 return failure(service.denial_code)
             if tools.proposal is not None:
                 # Local proposal only, never the service's effective/resolved preview.
-                result = {**result, "proposal": tools.proposal}
+                result = {**result, "proposal": tools.proposal,
+                          "blocked_by_unresolved_questions": bool(tools.proposal["unresolved_questions"])}
             if self.target and name in {"validate_workflow_draft", "submit_workflow_draft"} and result.get("ok"):
                 provider_id = "builtin.bitwarden" if self.target["credential_mode"] == "bitwarden" else "builtin.manual"
                 if self.target["credential_mode"] == "site":
