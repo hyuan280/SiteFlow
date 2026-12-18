@@ -194,15 +194,37 @@ def test_screenshot_respects_total_deadline():
 
 
 def test_timeout_preserves_detection_phase():
+    logs = []
+
     class Page(_CfStatePage):
+        async def title(self):
+            return "Just a moment..."
+
+        async def evaluate(self, script):
+            if script == executor.CF_PAGE_TEXT_SCRIPT:
+                return "private body fragment"
+            return await super().evaluate(script)
+
         async def screenshot(self, **kwargs):
             await asyncio.sleep(10)
 
     result = asyncio.run(executor._run_turnstile(
         Page(), {"wait_seconds": 1}, {"url": "http://cfbox.invalid"}, None, None, "general",
+        lambda level, message: logs.append((level, message)),
     ))
     assert result[2]["phase"] == "screenshot"
     assert result[2]["page"]["text_readable"] is True
+    assert result[2]["page"]["challenge_text_rules"] == ["just a moment"]
+    assert [entry for entry in logs if "Cloudflare 命中文案" in entry[1]] == [
+        ("INFO", "Cloudflare 命中文案：phase=page_check, phrases=['just a moment'], "
+                 "sources={'just a moment': ['title']}"),
+    ]
+    timeout_log = next(message for level, message in logs if level == "WARN" and "超时诊断" in message)
+    assert json.loads(timeout_log.partition("：")[2])["page"]["challenge_text_rules"] == ["just a moment"]
+    assert json.loads(timeout_log.partition("：")[2])["page"]["challenge_text_sources"] == {
+        "just a moment": ["title"],
+    }
+    assert all("private body fragment" not in message for _, message in logs)
 
 
 def test_second_screenshot_font_timeout_still_requires_fresh_confirmation(
@@ -363,6 +385,23 @@ def test_challenge_title_without_widget():
     state = asyncio.run(executor._cf_page_state(Page()))
     assert state["challenge_text"] is True
     assert state["marker"] is False
+
+
+@pytest.mark.parametrize("marker", [False, True])
+def test_generic_wait_phrase_in_normal_page_does_not_block(marker):
+    class Page(_CfStatePage):
+        async def title(self):
+            return "Site — Just a moment before the giveaway"
+
+        async def evaluate(self, script):
+            if script == executor.CF_PAGE_TEXT_SCRIPT:
+                return "Hang on just a moment while the chat loads."
+            return await super().evaluate(script)
+
+    state = asyncio.run(executor._cf_page_state(Page(marker=marker)))
+    assert state["challenge_text"] is False
+    assert state["challenge_text_sources"] == {}
+    assert state["marker"] is marker
 
 
 @pytest.mark.parametrize("prediction", ["unknown", "verified"])
@@ -812,6 +851,8 @@ def test_visual_error_requires_all_step_evidence(visual_error_scenario, missing)
         "marker": False, "challenge_text": False, "url_challenge": False, "text_readable": True,
         "dom_marker": False, "frame_challenge": False,
         "frames_checked": 0, "frames_hidden": 0, "frames_unreadable": 0,
+        "challenge_text_rules": [],
+        "challenge_text_sources": {},
     }
     assert "cfbox_unresolved" in result[2]["blockers"]
 

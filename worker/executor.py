@@ -706,7 +706,7 @@ async def _cf_page_state(
     token_length = 0
     token_readable = text_readable = True
     marker_readable = True
-    parts: list[str] = []
+    parts: list[tuple[str, str]] = []
 
     def log_read_failure(frame_label: str, operation: str, started: float, error: Exception) -> None:
         if log is None or logged_failures is None:
@@ -726,7 +726,7 @@ async def _cf_page_state(
         title = await asyncio.wait_for(page.title(), timeout=FRAME_OP_TIMEOUT_SECONDS)
         if not isinstance(title, str):
             raise ValueError("Invalid CF page title")
-        parts.append(title)
+        parts.append(("title", title.casefold()))
     except Exception as error:
         log_read_failure("main", "title", started, error)
         text_readable = False
@@ -823,13 +823,12 @@ async def _cf_page_state(
             text = await asyncio.wait_for(frame.evaluate(CF_PAGE_TEXT_SCRIPT), timeout=FRAME_OP_TIMEOUT_SECONDS)
             if not isinstance(text, str):
                 raise ValueError("Invalid CF page text")
-            parts.append(text)
+            source = "main_body" if frame is page else "child_frame_body"
+            parts.append((source, text.casefold()))
         except Exception as error:
             log_read_failure(frame_label, "body_text", started, error)
             text_readable = False
-    text = "\n".join(parts).casefold()
-    challenge_words = (
-        "just a moment",
+    challenge_text_patterns = (
         "checking your browser",
         "performing security verification",
         "checking if the site connection is secure",
@@ -844,6 +843,15 @@ async def _cf_page_state(
         "cf-challenge",
         "确认您是真人",
     )
+    challenge_text_sources: dict[str, list[str]] = {}
+    # Generic copy appears on normal pages; only the standalone challenge title counts.
+    for source, text in parts:
+        if source == "title" and text.strip() in {"just a moment", "just a moment...", "just a moment…"}:
+            challenge_text_sources["just a moment"] = ["title"]
+    for phrase in challenge_text_patterns:
+        sources = list(dict.fromkeys(source for source, text in parts if phrase in text))
+        if sources:
+            challenge_text_sources[phrase] = sources
     current_url = _cf_url_key(getattr(page, "url", ""))
     url_challenge = (
         "__cf_chl_" in current_url.casefold()
@@ -854,7 +862,9 @@ async def _cf_page_state(
         "marker_readable": marker_readable,
         "token_length": token_length,
         "token_readable": token_readable,
-        "challenge_text": any(word.casefold() in text for word in challenge_words),
+        "challenge_text": bool(challenge_text_sources),
+        "challenge_text_rules": list(challenge_text_sources),
+        "challenge_text_sources": challenge_text_sources,
         "text_readable": text_readable,
         "frame_challenge": frame_challenge,
         "url_challenge": url_challenge,
@@ -1352,6 +1362,23 @@ async def _run_turnstile_detection(
     low_confidence_url: str | None = None
     low_confidence_since: float | None = None
     logged_failures: set[tuple[str, str]] = set()
+    reported_text_sources: dict[str, list[str]] = {}
+
+    def record_page_diagnostics(state: dict[str, Any]) -> None:
+        nonlocal reported_text_sources
+        diagnostics["page"] = {
+            key: state[key] for key in (
+                "marker", "dom_marker", "frame_challenge", "frames_checked", "frames_hidden",
+                "frames_unreadable", "challenge_text", "url_challenge", "text_readable",
+            )
+        }
+        rules = state["challenge_text_rules"]
+        sources = state["challenge_text_sources"]
+        diagnostics["page"].update(challenge_text_rules=rules, challenge_text_sources=sources)
+        if sources != reported_text_sources:
+            # Log only configured phrases and source labels, never page content.
+            note("INFO", f"Cloudflare 命中文案：phase={diagnostics['phase']}, phrases={rules}, sources={sources}")
+            reported_text_sources = sources
 
     def observe_completion_token(state):
         nonlocal clicked_page_challenge, token_empty_after_click, fresh_token_after_click
@@ -1386,7 +1413,7 @@ async def _run_turnstile_detection(
             return "canceled", "已取消", {}
         diagnostics["phase"] = "page_check"
         state = await _cf_page_state(page, log=log, phase="page_check", logged_failures=logged_failures)
-        diagnostics["page"] = {key: state[key] for key in ("marker", "dom_marker", "frame_challenge", "frames_checked", "frames_hidden", "frames_unreadable", "challenge_text", "url_challenge", "text_readable")}
+        record_page_diagnostics(state)
         current_url = _cf_url_key(getattr(page, "url", ""))
         token_length = int(state.get("token_length") or 0)
         has_cf = (
@@ -1535,7 +1562,7 @@ async def _run_turnstile_detection(
                 # Navigation or widget rendering may occur during inference.
                 diagnostics["phase"] = "page_recheck"
                 state = await _cf_page_state(page, log=log, phase="page_recheck", logged_failures=logged_failures)
-                diagnostics["page"] = {key: state[key] for key in ("marker", "dom_marker", "frame_challenge", "frames_checked", "frames_hidden", "frames_unreadable", "challenge_text", "url_challenge", "text_readable")}
+                record_page_diagnostics(state)
                 has_cf = bool(
                     state["marker"] or state["challenge_text"] or state["url_challenge"]
                 )
@@ -1674,7 +1701,12 @@ async def _run_turnstile_detection(
                         note("INFO", f"Cloudflare 等待原因：{', '.join(blockers)}（CFbox={last_state}）")
                         reported_blockers = blockers
                 if time.monotonic() - last_heartbeat >= 10:
-                    note("INFO", f"Cloudflare 仍在重新识别：state={last_state}, confidence={confidence}, predictions={len(states)}, low_confidence_count={low_confidence_count}, low_confidence_eligible={prediction['low_confidence_eligible']}, child_confidences={prediction['challenge_confidences']}, blockers={diagnostics['blockers']}, token_present={token_length > 0}, fresh_token_after_click={fresh_token_after_click}")
+                    note("INFO", f"Cloudflare 仍在重新识别：state={last_state}, confidence={confidence}, "
+                         f"predictions={len(states)}, low_confidence_count={low_confidence_count}, "
+                         f"low_confidence_eligible={prediction['low_confidence_eligible']}, "
+                         f"child_confidences={prediction['challenge_confidences']}, blockers={diagnostics['blockers']}, "
+                         f"challenge_text_sources={state['challenge_text_sources']}, "
+                         f"token_present={token_length > 0}, fresh_token_after_click={fresh_token_after_click}")
                     last_heartbeat = time.monotonic()
                 if last_state not in {"absent", "verified", "unknown"}:
                     seen_cf = True
