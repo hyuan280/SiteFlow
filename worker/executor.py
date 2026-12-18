@@ -4495,6 +4495,33 @@ async def _run_step(
         return "success", message, {"value": value, "message": message}
 
     if feature == "action.wait":
+        if config.get("mode") == "appearance":
+            selectors = list(config.get("target_selector") or [])
+            phrases = [text.strip().casefold() for text in config.get("target_text") or [] if text.strip()]
+            if not (selectors or phrases):
+                return "fail", "至少填写一个等待元素或一条等待文案", {"reason": "missing_wait_targets"}
+            note("INFO", f"等待页面内容出现：{len(selectors)} 个元素选择器，{len(phrases)} 条文案")
+            # The caller's step timeout bounds the entire wait, including page reads.
+            while cancel is None or not cancel.is_set():
+                if selectors:
+                    try:
+                        async with asyncio.timeout(FRAME_OP_TIMEOUT_SECONDS):
+                            if await _find_locator(page, selectors, visible_any=True) is not None:
+                                return "success", "等待的页面元素已出现", {"matched": "selector"}
+                    except TimeoutError:
+                        pass
+                if phrases:
+                    try:
+                        body = await page.locator("body").inner_text(timeout=int(FRAME_OP_TIMEOUT_SECONDS * 1000))
+                    except Exception:
+                        # A navigation can briefly detach the body; retry on the next poll.
+                        body = ""
+                    body = body.casefold()
+                    if any(phrase in body for phrase in phrases):
+                        return "success", "等待的页面文案已出现", {"matched": "text"}
+                if not await _sleep(0.25, cancel):
+                    break
+            return "canceled", "已取消", {}
         seconds = int(config.get("seconds") or 2)
         if not await _sleep(seconds, cancel):
             return "canceled", "已取消", {}

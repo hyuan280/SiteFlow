@@ -533,7 +533,26 @@ class ActionFillConfig(FeatureConfig):
 
 
 class ActionWaitConfig(FeatureConfig):
+    mode: Literal["duration", "appearance"] = Field(
+        default="duration",
+        title="等待方式",
+        json_schema_extra={"enum_titles": {"duration": "固定时长", "appearance": "等待页面内容出现"}},
+    )
     seconds: int = Field(default=2, ge=1, le=300, description="等待秒数")
+    target_selector: SelectorCandidates = Field(
+        default_factory=list, max_length=30, title="等待元素",
+        description="当前页面上任一选择器匹配到可见元素即通过。",
+    )
+    target_text: TextCandidates = Field(
+        default_factory=list, max_length=30, title="等待文案",
+        description="当前页面正文包含任一文案即通过，不区分大小写。",
+    )
+
+    @model_validator(mode="after")
+    def _validate_targets(self):
+        if self.mode == "appearance" and not (self.target_selector or self.target_text):
+            raise ValueError("等待页面内容出现时，至少填写一个元素选择器或一条文案")
+        return self
 
 
 class FlowResultConfig(FeatureConfig):
@@ -1218,7 +1237,7 @@ FEATURE_LIST: tuple[Feature, ...] = (
         "action",
         "multiple",
         ActionWaitConfig,
-        description="固定等待一段时间。",
+        description="固定等待一段时间，或等待页面元素或文案出现。",
     ),
     _feature(
         "flow.jump",

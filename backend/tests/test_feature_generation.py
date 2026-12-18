@@ -36,7 +36,9 @@ def test_all_builtins_have_reviewed_generation_metadata():
 def test_generation_hints_are_optional_and_not_added_to_feature_view(client):
     feature = replace(FEATURES["action.wait"], generation_hints=None)
     assert feature.generation_hints is None
-    assert feature.validate_full({}) == {"seconds": 2}
+    assert feature.validate_full({}) == {
+        "mode": "duration", "seconds": 2, "target_selector": [], "target_text": [],
+    }
     assert feature.config_schema() == FEATURES["action.wait"].config_schema()
     assert "generation_hints" not in FeatureView.model_fields
     response = client.get("/api/v1/features")

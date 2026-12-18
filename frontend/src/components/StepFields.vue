@@ -38,14 +38,22 @@ const emit = defineEmits<{
 }>();
 
 const isResult = computed(() => props.step.feature_type === "flow.result");
+const isWait = computed(() => props.step.feature_type === "action.wait");
+const waitForAppearance = computed(() => {
+  const property = props.feature?.config_schema?.properties?.mode ?? {};
+  return isWait.value && effectiveValue("mode", props.step.config, props.inherited, property) === "appearance";
+});
 const schema = computed<JsonSchema>(() => {
   const source = props.feature?.config_schema ?? {};
-  if (!isResult.value) return source;
+  const excluded = isResult.value ? ["llm_enabled", "llm_prompt"]
+    : isWait.value ? (waitForAppearance.value ? ["seconds"] : ["target_selector", "target_text"])
+    : [];
+  if (!excluded.length) return source;
   return {
     ...source,
     properties: Object.fromEntries(Object.entries(source.properties ?? {})
-      .filter(([key]) => key !== "llm_enabled" && key !== "llm_prompt")),
-    required: source.required?.filter((key) => key !== "llm_enabled" && key !== "llm_prompt"),
+      .filter(([key]) => !excluded.includes(key))),
+    required: source.required?.filter((key) => !excluded.includes(key)),
   };
 });
 const globalLlmEnabled = computed(() => props.feature?.execution_settings?.llm_enabled === true);
@@ -396,6 +404,9 @@ function errorValue(): string {
         :picker-base-url="pickerBaseUrl"
         :step-options="stepOptions"
       />
+      <p v-if="waitForAppearance" class="muted">
+        至少填写一个元素选择器或一条文案，任一命中即通过。最长等待由「超时时间」控制，留空默认 30 秒。
+      </p>
     </div>
   </div>
 </template>

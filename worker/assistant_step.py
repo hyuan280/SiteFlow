@@ -172,7 +172,7 @@ CONFIG_FIELDS = {
     "auth.form_login": {"username_selector", "password_selector", "submit_selector",
                         "success_selector", "success_wait_seconds", "username_field", "password_field"},
     "auth.password_verify": {"password_selector", "submit_selector", "success_selector"},
-    "action.wait": {"seconds"},
+    "action.wait": {"mode", "seconds", "target_selector", "target_text"},
     "action.click": {"selector", "button", "click_count"},
     "sign.button": {"button_selector", "confirm_selector", "success_signals"},
     "sign.unit3d_claim": {"claim_selector", "success_signals", "success_selector",
@@ -329,7 +329,7 @@ def validate_step(request: ExecuteRequest) -> dict[str, Any]:
         elif key == "min_confidence":
             if type(value) not in {int, float} or not 0 <= value <= 1:
                 raise ValueError("Invalid confidence")
-        elif key.endswith("selector") or key in {"success_signals", "success_when_missing"}:
+        elif key.endswith("selector") or key in {"success_signals", "success_when_missing", "target_text"}:
             if (not isinstance(value, list) or len(value) > 30 or any(
                 not isinstance(item, str) or not item.strip() or len(item) > 2048 for item in value
             )):
@@ -361,6 +361,12 @@ def validate_step(request: ExecuteRequest) -> dict[str, Any]:
     }
     if any(not config.get(key) for key in required.get(feature, ())):
         raise ValueError("Missing candidates")
+    if feature == "action.wait":
+        mode = config.get("mode", "duration")
+        if mode not in {"duration", "appearance"}:
+            raise ValueError("Invalid wait mode")
+        if mode == "appearance" and not (config.get("target_selector") or config.get("target_text")):
+            raise ValueError("Missing wait targets")
     if config.get("wait_until", "domcontentloaded") not in {"domcontentloaded", "load", "networkidle"}:
         raise ValueError("Invalid wait")
     if config.get("button", "left") not in {"left", "right", "middle"}:

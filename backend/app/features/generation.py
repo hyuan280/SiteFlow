@@ -101,8 +101,8 @@ GENERATION_HINTS: dict[str, GenerationHints] = {
         evidence_required=["真实输入框及字段用途；不能仅凭猜测的 name 或 id 生成选择器。"],
     ),
     "action.wait": GenerationHints(
-        when_to_use="已观察到页面异步变化需要短暂固定等待，且没有更可靠的状态等待方式时。",
-        prerequisites=["有明确的等待原因；seconds 必须在 1 到 300 之间。"],
+        when_to_use="需要等待异步出现的页面内容，或没有可靠的状态时短暂固定等待。",
+        prerequisites=["默认固定等待，seconds 为 1 到 300；mode=appearance 时填 target_selector 或 target_text，最长等待由步骤 timeout_seconds 控制。"],
         avoid=["不要用长时间盲等掩盖错误选择器或登录失败。", "等待结束不证明验证、签到或购买成功，也不能替代授权。"],
         evidence_required=["页面加载或异步更新的实际现象；后续步骤仍需检查目标状态。"],
         examples=[{"feature_type": "action.wait", "config": {"seconds": 2}}],
