@@ -922,6 +922,7 @@ class AssistantManager:
             scope = None
         try:
             if name == "browser_open":
+                open_details = {}
                 if scope is None:
                     from app.services.assistant_cookies import (
                         bound_cookie_site, private_cookie_seed, saved_cookies_configured,
@@ -966,6 +967,10 @@ class AssistantManager:
                                 cookie_payload = private_cookie_seed(db, self, target, generation)
                             except AssistantError as exc:
                                 return failure(exc.code)
+                    seed_status = "not_configured"
+                    if restore:
+                        seed_status = "requested" if cookie_payload else "no_matching_cookies"
+                    open_details["saved_cookie_seed"] = seed_status
                     token = secrets.token_urlsafe(32)
                     worker_id = str(uuid4())
                     scope = BrowserScope(owner, worker_id, token, lane, "", 0, ready=False,
@@ -1017,7 +1022,8 @@ class AssistantManager:
                     scope.status = "ready"
                 return {"ok": True, "lane_key": scope.lane_key, "status": "ready",
                         "expires_at": scope.expires_at,
-                         "notice": "Use execute_step only with host execution permission. Without it, form submissions are blocked; manual login uses a separate tab. Visible page text may be sent to the model."}
+                        **open_details,
+                        "notice": "Use execute_step only with host execution permission. Without it, form submissions are blocked; manual login uses a separate tab. Visible page text may be sent to the model."}
             if scope is None:
                 return failure("browser_reopen_required")
             operation = operations[name]
@@ -1802,11 +1808,14 @@ class AssistantManager:
     async def _run_turn(self, owner, session_id, config):
         error = None
         error_code = None
+        outer = None
+        turn = {}
+        turn_limit = config.get("_assistant_settings", {}).get("turn_timeout_seconds", 180)
         try:
-            deadline = asyncio.get_running_loop().time() + config.get(
-                "_assistant_settings", {}).get("turn_timeout_seconds", 180)
+            deadline = asyncio.get_running_loop().time() + turn_limit
             turn = self._active_turns[session_id] = {
                 "id": str(uuid4()), "deadline": deadline,
+                "stage": "准备会话上下文",
                 "_assistant_settings": dict(config.get("_assistant_settings", {})),
                 **{key: config[key] for key in (
                     "_request_id", "_takeover_action_id", "_takeover_request_id", "_user_message_id",
@@ -1833,9 +1842,38 @@ class AssistantManager:
             error = "Assistant turn could not complete safely. [" + exc.code + (
                 ":" + exc.reason if exc.reason else ""
             ) + "]"
-        except (TimeoutError, httpx.TimeoutException):
-            error_code = "provider_timeout"
-            error = "Assistant turn could not complete safely. [provider_timeout]"
+        except (TimeoutError, httpx.TimeoutException) as exc:
+            current_stage = turn.get("stage", "准备会话上下文")
+            stage = current_stage
+            if "model_round" in turn:
+                stage += f"（模型轮次 {turn['model_round']}）"
+            if outer is not None and outer.expired():
+                error_code = "turn_timeout"
+                error = f"[turn_timeout] 助手单轮超时（{turn_limit:g} 秒）。中断阶段：{stage}。"
+                error += "可在「助手设置」调整单轮超时。"
+            elif isinstance(exc, httpx.TimeoutException) and "model_started" in turn:
+                error_code = "provider_timeout"
+                phase = "请求阶段不明"
+                if isinstance(exc, httpx.ConnectTimeout):
+                    phase = "连接模型服务"
+                elif isinstance(exc, httpx.WriteTimeout):
+                    phase = "发送模型请求"
+                elif isinstance(exc, httpx.ReadTimeout):
+                    phase = current_stage
+                elif isinstance(exc, httpx.PoolTimeout):
+                    phase = "等待 HTTP 连接池"
+                elapsed = round(asyncio.get_running_loop().time() - turn["model_started"], 1)
+                limit = turn["model_timeout"]
+                error = (f"[provider_timeout] 模型请求超时：{phase}（第 {turn['model_round']} 次请求；"
+                         f"已耗时 {elapsed:g} 秒，本次 HTTP 超时配置 {limit:g} 秒）。"
+                         "后端模型请求超时由 SITEFLOW_MODEL_TIMEOUT 设置，且受助手单轮上限约束。")
+            else:
+                error_code = "operation_timeout"
+                error = f"[operation_timeout] 助手处理超时。中断阶段：{stage}。"
+            if turn.get("last_completed_tool"):
+                tool, status = turn["last_completed_tool"]
+                label = "成功" if status == "success" else "返回错误"
+                error += f"最后已记录的工具：{tool}（{label}）。"
         except httpx.RequestError:
             error_code = "provider_network"
             error = "Assistant turn could not complete safely. [provider_network]"
@@ -1956,15 +1994,18 @@ class AssistantManager:
                                turn=self._active_turns.get(session_id))
         names = {item["function"]["name"] for item in definitions}
         key = config["api_key"]
+        turn = self._active_turns.get(session_id, {})
         seen = set()
         count = 0
         blocker_notified = False
         base = validate_base_url(config["base_url"])
+        model_timeout = min(config["timeout"], values.get("turn_timeout_seconds", 180))
         async with httpx.AsyncClient(
-            timeout=httpx.Timeout(min(config["timeout"], values.get("turn_timeout_seconds", 180))),
+            timeout=httpx.Timeout(model_timeout),
             trust_env=False, follow_redirects=False,
         ) as client:
-            for _ in range(round_limit):
+            for model_round in range(1, round_limit + 1):
+                turn.update(stage="准备模型请求", model_round=model_round)
                 if not self.settings.config_ai_enabled:
                     raise GenerationError("generation_disabled")
                 if values.get("auto_compact", True):
@@ -1991,7 +2032,10 @@ class AssistantManager:
                         "_context_revision", 0)
                 with usage_request("conversation", context_budget_tokens=cap,
                                    context_revision=context_revision, target_revision=revision):
+                    turn.update(stage="等待模型响应头", model_timeout=model_timeout,
+                                model_started=asyncio.get_running_loop().time())
                     response = await client.send(prepared, stream=True)
+                    turn["stage"] = "读取模型响应内容"
                     try:
                         if response.status_code not in range(200, 300):
                             raise GenerationError("provider_http")
@@ -2004,6 +2048,8 @@ class AssistantManager:
                             body.extend(chunk)
                     finally:
                         await response.aclose()
+                    turn.pop("model_started", None)
+                    turn["stage"] = "校验模型响应"
                     if key.encode() in body:
                         raise GenerationError("secret_output")
                     try:
@@ -2047,6 +2093,7 @@ class AssistantManager:
                 messages.append(model_message)
                 batch_images = []
                 for call_id, name, arguments in calls:
+                    turn["stage"] = f"执行工具 {name}"
                     count += 1
                     title = arguments["title"]
                     args = {k: v for k, v in arguments.items() if k != "title"}
@@ -2105,6 +2152,7 @@ class AssistantManager:
                                             "_target_revision": revision})
                         row.status = "success" if result.get("ok") else "error"
                         db.commit()
+                        turn["last_completed_tool"] = (name, row.status)
                     if fact:
                         safety_note["content"] = self._context_safety_note(safety)["content"]
                         if not any(item is safety_note for item in messages):

@@ -87,7 +87,7 @@ def test_queue_status_io_pauses_budget_but_opening_counts(ctx, monkeypatch, term
     if terminal == "success":
         assert state["result"]["ok"]
     elif terminal == "active_timeout":
-        assert "[provider_timeout]" in manager.detail(OWNER, sid)["messages"][-1]["content"]
+        assert "[turn_timeout]" in manager.detail(OWNER, sid)["messages"][-1]["content"]
     else:
         assert not state["result"]["ok"]
         assert state["result"]["reason"] == "browser_open_timeout"

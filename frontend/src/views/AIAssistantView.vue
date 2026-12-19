@@ -284,6 +284,8 @@ async function handleFailure(cause: unknown, publish: (message: string) => void)
     request_limit: "请求超过服务端大小限制，请缩短输入。",
     request_timeout: "请求超时，请先刷新核对会话状态。",
     provider_timeout: "模型服务超时，请先刷新核对会话状态。",
+    turn_timeout: "助手达到单轮超时，请刷新查看中断阶段。",
+    operation_timeout: "助手处理超时，请刷新查看中断阶段。",
     provider_network: "无法连接模型服务，请稍后手动重试。",
     provider_http: "模型服务拒绝请求，请检查服务配置。",
     invalid_response: "模型响应不符合工具调用协议，请检查模型配置。",

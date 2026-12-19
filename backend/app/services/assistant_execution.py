@@ -56,7 +56,7 @@ _EVIDENCE_CODES = POLICY_CODES | {
     "browser_snapshot_stale", "browser_frame_unreadable", "browser_frame_unavailable",
 }
 _DIAGNOSTIC_CODES = {
-    "reason": _EVIDENCE_CODES | _CODES["error"],
+    "reason": _EVIDENCE_CODES | _CODES["error"] | {"native_form_required"},
     "evidence_errorcode": _EVIDENCE_CODES | {"browser_snapshot_unavailable"},
 }
 _HTTP_METHODS = frozenset({

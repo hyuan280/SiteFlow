@@ -404,6 +404,10 @@ def validate_step(request: ExecuteRequest) -> dict[str, Any]:
     return {**step, "config": dict(config)}
 
 
+class NativeFormRequired(RuntimeError):
+    """A private input or submit target has no native form owner."""
+
+
 async def validate_secret_targets(page, step, site_origin, targets=None):
     """Resolve the same ordered candidates as the executor, before releasing secrets."""
     from worker.secret_client import require_site_origin
@@ -415,7 +419,8 @@ async def validate_secret_targets(page, step, site_origin, targets=None):
         keys = ["code_selector"]
         if step["config"].get("submit_selector"):
             keys.append("submit_selector")
-    if step["feature_type"] == "auth.form_login":
+    allow_formless = step["feature_type"] == "auth.form_login"
+    if allow_formless:
         keys.insert(0, "username_selector")
     for key in keys:
         for selector in step["config"][key]:
@@ -437,20 +442,25 @@ async def validate_secret_targets(page, step, site_origin, targets=None):
             for key, (_, locator) in chosen.items():
                 handles[key] = await locator.element_handle()
             handles["form"] = await handles[keys[-1]].evaluate_handle("el => el.form")
+            if not allow_formless and await handles["form"].evaluate("form => form == null"):
+                raise NativeFormRequired
         for key, (_, locator) in chosen.items():
-            valid = await locator.evaluate("""(el, {submit, original, originalForm, kind, origin}) => {
+            valid = await locator.evaluate("""(el, {submit, original, originalForm, kind, origin, allowFormless}) => {
                 const form = el.form;
                 if (el.ownerDocument.location.origin !== origin || el !== original || !el.isConnected ||
-                    !form || form !== originalForm || (submit && (!submit.isConnected ||
+                    (!form && !allowFormless) || form !== originalForm || (submit && (!submit.isConnected ||
                     form !== submit.form || !['BUTTON','INPUT'].includes(submit.tagName) ||
                     !['submit','button'].includes(submit.type))) ||
-                    (form.target && form.target !== '_self') ||
+                    (form && form.target && form.target !== '_self') ||
                     (submit && submit.formTarget && submit.formTarget !== '_self')) return false;
                 // JS handlers may prevent the default GET and POST to another same-origin path.
                 try {
-                    const u = new URL(submit && submit.hasAttribute('formaction') ? submit.formAction : form.action, location.href);
-                    if (!['http:','https:'].includes(u.protocol) || u.origin !== origin ||
-                        u.username || u.password) return false;
+                    const action = submit && submit.hasAttribute('formaction') ? submit.formAction : form?.action;
+                    if (action !== undefined) {
+                        const u = new URL(action, location.href);
+                        if (!['http:','https:'].includes(u.protocol) || u.origin !== origin ||
+                            u.username || u.password) return false;
+                    }
                 } catch { return false; }
                 if (kind === 'submit_selector') return el === submit;
                 return el.tagName === 'INPUT' && !el.disabled && !el.readOnly &&
@@ -458,7 +468,7 @@ async def validate_secret_targets(page, step, site_origin, targets=None):
                      kind === 'code_selector' ? ['text','tel','number'].includes(el.type) : ['text','email'].includes(el.type));
             }""", {"submit": handles.get("submit_selector"), "original": handles[key],
                     "originalForm": handles["form"],
-                    "kind": key, "origin": site_origin})
+                     "kind": key, "origin": site_origin, "allowFormless": allow_formless})
             if valid is not True:
                 raise RuntimeError("Secret target denied")
         require_site_origin(page.url, site_origin, [])

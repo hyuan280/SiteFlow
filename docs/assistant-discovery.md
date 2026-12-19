@@ -107,7 +107,7 @@ inspect 包含根节点，其 offset/total 相对于指定根的捕获子树；�
 {"title":"实时核验观察到的登录按钮","frame_id":"main","selector":"html:nth-of-type(1) > body:nth-of-type(1) > form:nth-of-type(1) > button:nth-of-type(1)"}
 ```
 
-核对 `match_count: 1`、`visible_count: 1` 和样本确为当前登录提交按钮后，用户/助手才可把这个已观察且实时核验的 selector 用于待审核配置或授权单步的 `submit_selector`。用户名、密码及成功标记也要独立核验；这不替代执行端的原始同表单、唯一可见、可编辑 typed password 输入和原始节点身份检查。若数量/身份不符或页面变动，重新采集，不猜 fallback。DOM path 随布局变化可能失效，需人工评估持久性。
+核对 `match_count: 1`、`visible_count: 1` 和样本确为当前登录提交按钮后，用户/助手才可把这个已观察且实时核验的 selector 用于待审核配置或授权单步的 `submit_selector`。用户名、密码及成功标记也要独立核验；这不替代执行端的表单归属、唯一可见、可编辑密码输入和原始节点身份检查。若数量/身份不符或页面变动，重新采集，不猜 fallback。DOM path 随布局变化可能失效，需人工评估持久性。
 
 `browser_check_selector` 是固定只读 CSS 查询，支持显式 open-shadow ` >>> `，不是任意 Playwright 引擎、JavaScript 或动作工具；不会点击、填写或提交。`match_count` 包括隐藏匹配，`visible_count` 单列可见数，例如 1/0 表示节点存在但隐藏，不能当作不存在；计数最多 10000、样本最多 10，`truncated` 也可能仅表示样本省略。实时查询不恢复旧快照遗漏的子树，也不保证检查之后 DOM 不变。无效 CSS 返回 `browser_selector_invalid`，未知 frame 返回 `browser_frame_unavailable`；先纠正/刷新证据，页面会保留。
 
@@ -115,7 +115,7 @@ inspect 包含根节点，其 offset/total 相对于指定根的捕获子树；�
 
 ### 通用 JS 登录
 
-登录不要求 `<form method="post">`，也不要求逐表单批准一个 POST action 端点。省略 method（默认 GET）或声明 GET 的原始表单，可由页面已有 JS 阻止默认提交并 fetch POST 到**原始 origin 的其他合规路径**。Worker 仍反复核对唯一可见的原始用户名/密码/提交节点及同一个原始 form：密码必须是可编辑 `input[type=password]`，用户名是可编辑的 text/email 输入，action/formaction 必须同源、目标为当前窗口；节点替换、跨表单或跨源不允许。这里没有模型 JS 执行能力，也没有 Fengchao 等特定网站补丁。
+表单登录支持用户名、密码和提交按钮都不关联原生表单、由页面已有 JS 提交的页面。有表单时，三个控件仍须关联同一个原始表单。登录不要求 `<form method="post">`，也不要求逐表单批准一个 POST action 端点；页面已有 JS 可以向**原始 origin 的其他合规路径**发送 POST。Worker 仍反复核对唯一可见的原始用户名/密码/提交节点和表单归属：密码必须是可编辑 `input[type=password]`，用户名是可编辑的 text/email 输入，已有的 action/formaction 必须同源、目标为当前窗口；节点替换、跨表单或跨源不允许。这里没有模型 JS 执行能力，也没有特定网站补丁。
 
 只有授权的非只读步骤活动时 `writes_authorized` 才开放同源 POST；`flow.open`、`action.navigate`、`action.wait` 从不开放 POST，PUT/DELETE 也不开放。JS 可以 POST 到不同路径，但不能把凭据发往跨源，哪怕该源已获 `trusted_origins` 观察授权。普通查询如 `/api/auth/login?redirect=%2F` 保持编码、不删除或重建；任何请求 URL 含已知秘密（包括编码/嵌套编码）仍阻止。因此原生 GET 表单把账号密码放进 URL 时会失败，不能把 DOM 校验通过误解为允许泄露。
 

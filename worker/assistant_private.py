@@ -6,7 +6,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Callable
 
-from worker.assistant_step import secret_in_url
+from worker.assistant_step import NativeFormRequired, secret_in_url
 from worker.secret_client import require_site_origin
 
 
@@ -33,7 +33,7 @@ TARGET_VALID = r"""(el, {original, originalForm, origin, kind}) => {
     }
     if (kind === 'submit') return ['BUTTON', 'INPUT'].includes(el.tagName) &&
         ['submit', 'button', 'radio', 'checkbox'].includes(el.type);
-    if (kind === 'code') return !!form && el.tagName === 'INPUT' && !el.readOnly &&
+    if (kind === 'code') return el.tagName === 'INPUT' && !el.readOnly &&
         ['text', 'tel', 'number'].includes(el.type);
     if (kind === 'fill') {
         if (!(el.tagName === 'TEXTAREA' || el.tagName === 'INPUT' &&
@@ -105,7 +105,7 @@ class PrivateContext:
                     or await self.iframe.content_frame() != self.frame):
                 raise RuntimeError("Private frame denied")
 
-    async def target(self, scope, selectors, kind):
+    async def target(self, scope, selectors, kind, *, require_form=False):
         await self.validate_origin()
         for selector in selectors:
             locator = scope.locator(selector)
@@ -117,6 +117,8 @@ class PrivateContext:
             handle = await locator.element_handle()
             form = await handle.evaluate_handle('el => el.form || null')
             self.targets.append((locator, handle, form, kind))
+            if require_form and await form.evaluate('form => form === null'):
+                raise NativeFormRequired
             await self.validate_target(handle)
             return handle
         raise RuntimeError("Private target denied")
@@ -295,9 +297,10 @@ async def run_private_step(context, step, vision, cfbox, lane_key, plugin_runtim
             await context.validate_origin()
             scope = context.frame
         image = await context.target(scope, config['image_selector'], 'image')
-        target = await context.target(scope, config['input_selector'], 'code')
-        submit = (await context.target(scope, config['submit_selector'], 'submit')
-                  if config.get('submit_selector') else None)
+        submit_selectors = config.get('submit_selector') or []
+        target = await context.target(scope, config['input_selector'], 'code',
+                                      require_form=bool(submit_selectors))
+        submit = await context.target(scope, submit_selectors, 'submit') if submit_selectors else None
         status, text, _, _ = await executor._read_captcha(scope, image, config, note, vision,
             plugin_runtimes=plugin_runtimes, private=context)
         context.register_secret(text)

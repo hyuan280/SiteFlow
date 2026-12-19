@@ -401,7 +401,7 @@ Worker 管理端新增的[模型失败详情](vision-feature-settings.md#worker-
 
 ### 凭据与请求边界
 
-已保存凭据仅由 API 私下解析并传给 Worker 的受限认证上下文，**不进入模型、聊天或提案**。Worker 验证当前源及原始元素：用户名/密码/提交按钮须唯一可见，属于同一个原始表单；密码必须为可编辑的 `input[type=password]`，用户名为可编辑的 text/email 输入。保留并重复核对原始节点及原始 form 身份，拒绝选择器重新绑定到替换节点、不同表单、跨源 action/formaction 或非当前窗口目标。**不要求 form 声明 `method=POST`，也不要求逐表单批准某个 POST action 端点。** 省略 method（隐式 GET）或声明 GET 的表单可由页面原有 JS 阻止默认提交，再用 fetch POST 到原始 origin 的其他路径；这不是开放模型编写或执行任意 JS，也不授权 `trusted_urls` 或 SSO。
+已保存凭据仅由 API 私下解析并传给 Worker 的受限认证上下文，**不进入模型、聊天或提案**。Worker 验证当前源及原始元素：用户名/密码/提交按钮须唯一可见；密码必须为可编辑的 `input[type=password]`，用户名为可编辑的 text/email 输入。表单登录允许三个控件都不关联原生表单（由页面已有 JavaScript 提交）；如果有关联，则必须属于同一个原始表单。Worker 重复核对原始节点及表单归属，拒绝替换节点、不同表单、跨源 action/formaction 或非当前窗口目标。**不要求 form 声明 `method=POST`，也不要求逐表单批准某个 POST action 端点。** 页面已有 JS 可向原始 origin 的其他合规路径发送 POST；这不是开放模型编写或执行任意 JS，也不授权 `trusted_urls` 或 SSO。
 
 助手页默认只允许 GET/HEAD。额外可信来源仅用于导航与观察，**单步执行及凭据使用仍限于原始目标 origin**，不能在额外可信来源页面测试登录、点击或其他步骤。只有已授权的非只读单步活动期间，Worker 的 `writes_authorized` 才临时允许 POST，可到原始 origin 的任意合规路径，而非仅 form action；此时受约束请求和重定向限于原始同源，跨源 POST 即使指向可信观察源也拒绝。`flow.open`、`action.navigate`、`action.wait` 是只读步骤，执行期间也不开放 POST；PUT/DELETE 等方法不因此开放。
 
@@ -439,7 +439,7 @@ Worker 管理端新增的[模型失败详情](vision-feature-settings.md#worker-
 
 人工登录不是 Cookie 模式的唯一入口：有有效显式绑定和已保存 Cookie 时可先按[绑定站点 Cookie](#绑定站点-cookie)私有注入。缺少或失效的登录态仍可按下述方式人工建立，助手不会自动将其导出或保存回站点。
 
-自动登录采用[凭据与请求边界](#凭据与请求边界)的通用原始节点/同表单检查与运行时请求边界，不把 POST 绑定到某个冻结 action 端点。普通同源查询参数允许保留；需要跨源认证或不能满足这些检查时，使用独立人工标签页，不要求放宽规则。
+自动登录采用[凭据与请求边界](#凭据与请求边界)的原始节点、表单归属检查和运行时请求边界，不把 POST 绑定到某个冻结 action 端点。普通同源查询参数允许保留；需要跨源认证或不能满足这些检查时，使用独立人工标签页。
 
 单步结果为 `outcome_uncertain` 时，页面仍保留，禁止自动重复有副作用的步骤；可在当前权限内继续 `browser_observe`、子树查看、选择器检查及独立授权截图，输入值仍省略。结果中的 `diagnostics.reason` 是执行或策略原因，`diagnostics.evidence_errorcode` 说明 after 快照为何未能取得。读取当前安全页面时，历史被阻止的请求以 `warnings` 返回，不再仅因旧拒绝记录关闭页面；跨源候选仍展示完整非敏感目标信息以供确认。真正不安全的当前地址、失效授权或响应身份错误仍会终止会话。
 

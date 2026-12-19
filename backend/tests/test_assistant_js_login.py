@@ -17,11 +17,14 @@ from worker.assistant_browser import AssistantBrowser
 from worker.assistant_step import fingerprints, validate_secret_targets
 
 
-@pytest.mark.parametrize("mode", ["js", "native", "get", "default_get", "cross_origin", "put", "delete"])
+@pytest.mark.parametrize("mode", ["js", "formless", "formless_cross_origin", "mixed", "native", "get",
+                                  "default_get", "cross_origin", "put", "delete"])
 def test_real_chromium_generic_login_transport(public_dns, caplog, mode):
     async def run():
         from playwright.async_api import async_playwright
 
+        formless = mode in {"formless", "formless_cross_origin"}
+        cross_origin = mode in {"cross_origin", "formless_cross_origin"}
         candidates = list(Path("/opt/opencode/.cache/ms-playwright").glob("chromium_headless_shell-*/**/chrome-headless-shell"))
         candidates += list(Path("/opt/opencode/.cache/ms-playwright").glob("chromium_headless_shell-*/**/headless_shell"))
         async with async_playwright() as playwright:
@@ -48,7 +51,7 @@ def test_real_chromium_generic_login_transport(public_dns, caplog, mode):
                             "username": ["alice-private"], "password": ["password-private"],
                         }
                         response = (b"HTTP/1.1 200 OK\r\nSet-Cookie: logged_in=yes; Path=/\r\n"
-                                    b"Content-Length: 0\r\nConnection: close\r\n\r\n" if mode == "js" else
+                                    b"Content-Length: 0\r\nConnection: close\r\n\r\n" if mode in {"js", "formless"} else
                                     b"HTTP/1.1 303 See Other\r\nLocation: /home\r\nSet-Cookie: logged_in=yes; Path=/\r\n"
                                     b"Content-Length: 0\r\nConnection: close\r\n\r\n")
                     else:
@@ -60,15 +63,25 @@ def test_real_chromium_generic_login_transport(public_dns, caplog, mode):
                             content = (f'<form action="/api/auth/login?redirect=%2F"{method_attr}>'
                                        '<input id="u" name="username"><input id="p" name="password" type="password">'
                                        '<button id="s">Login</button></form>').encode()
-                            if mode not in {"native", "get", "default_get"}:
-                                target = ("https://other.example/api/auth/login?redirect=%2F" if mode == "cross_origin"
+                            if mode == "mixed":
+                                content = content.replace(b'<input id="u" name="username">', b'')
+                                content += b'<input id="u" name="username">'
+                            elif mode not in {"native", "get", "default_get"}:
+                                target = ("https://other.example/api/auth/login?redirect=%2F" if cross_origin
                                           else "/api/auth/login?redirect=%2F")
                                 method = mode.upper() if mode in {"put", "delete"} else "POST"
-                                # The omitted form method defaults to GET. JS chooses a different endpoint.
-                                content = content.replace(b'action="/api/auth/login?redirect=%2F"', b'action="/login"')
-                                content += ("<script>document.querySelector('form').onsubmit = async e => {"
+                                if formless:
+                                    content = (b'<div><input id="u"><input id="p" type="password">'
+                                               b'<button id="s" type="button">Login</button></div>')
+                                    handler = "document.querySelector('#s').onclick"
+                                    fields = "{username:document.querySelector('#u').value,password:document.querySelector('#p').value}"
+                                else:
+                                    content = content.replace(b'action="/api/auth/login?redirect=%2F"', b'action="/login"')
+                                    handler = "document.querySelector('form').onsubmit"
+                                    fields = "new FormData(e.target)"
+                                content += ("<script>" + handler + " = async e => {"
                                             "e.preventDefault(); try { const r = await fetch('" + target + "', {method:'" + method + "',"
-                                            "body:new URLSearchParams(new FormData(e.target))});"
+                                            "body:new URLSearchParams(" + fields + ")});"
                                             "if(r.ok) location.href='/home'; } catch {} };</script>").encode()
                         response = (b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nConnection: close\r\nContent-Length: "
                                     + str(len(content)).encode() + b"\r\n\r\n" + content)
@@ -95,13 +108,20 @@ def test_real_chromium_generic_login_transport(public_dns, caplog, mode):
                 }, credentials={"username": "alice-private", "password": "password-private"})
                 payload.site_origin = origin
                 payload.step["timeout_seconds"] = 2
+                if mode == "mixed":
+                    result = await browser.execute(session_id, payload)
+                    assert result["status"] == "error", result
+                    assert await page.locator("#u").input_value() == ""
+                    assert await page.locator("#p").input_value() == ""
+                    assert all(row[0] == "GET" for row in seen)
+                    return
                 # Even explicit/default GET is admitted by DOM validation, not allowed to leak on the wire.
                 await validate_secret_targets(page, payload.step, origin)
                 result = await browser.execute(session_id, payload)
                 assert await browser.execute(session_id, payload) == result
                 assert session.page is page and not session.closed and not session.executing
                 posts = [row for row in seen if row[0] == "POST"]
-                if mode in {"js", "native"}:
+                if mode in {"js", "formless", "native"}:
                     assert result["status"] == "success", result
                     assert result["result"] == {"submitted": True, "verified": True}
                     assert len(posts) == 1
@@ -119,11 +139,11 @@ def test_real_chromium_generic_login_transport(public_dns, caplog, mode):
                     assert not posts and all(row[0] == "GET" for row in seen)
                     blocked = result["diagnostics"]["blocked_requests"]
                     assert 1 <= len(blocked) <= 5
-                    assert blocked[0]["method"] == ({"get": "GET", "default_get": "GET", "cross_origin": "POST"}.get(mode, mode.upper()))
+                    assert blocked[0]["method"] == ("POST" if cross_origin else "GET" if mode in {"get", "default_get"} else mode.upper())
                     if mode in {"get", "default_get"}:
                         assert blocked[0]["url"] == "[redacted]"
                         assert blocked[0]["code"] == "browser_url_denied"
-                    elif mode == "cross_origin":
+                    elif cross_origin:
                         assert blocked[0]["code"] == "browser_redirect_denied"
                         assert urlsplit(blocked[0]["url"]).hostname == "other.example"
                     if page.url.startswith(origin):

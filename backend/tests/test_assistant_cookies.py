@@ -163,6 +163,8 @@ def test_private_open_destination_priority_filter_generation_order_and_no_reimpo
         first = await tools.dispatch("browser_open", {})
         second = await tools.dispatch("browser_open", {})
         assert first["ok"] and second["ok"]
+        assert first["saved_cookie_seed"] == "requested"
+        assert "saved_cookie_seed" not in second
         assert PRIVATE not in json.dumps(first)
     asyncio.run(run())
     assert manager._worker.await_count == 2
@@ -193,7 +195,9 @@ def test_explicit_source_fallback_and_unbound_payload_unchanged(tools, binding):
         return {"session_id": payload["session_id"], "lane_key": payload["lane_key"],
                 "expires_at": (datetime.now(timezone.utc) + timedelta(minutes=10)).isoformat()}
     tools.manager._worker.side_effect = worker
-    assert asyncio.run(tools.dispatch("browser_open", {}))["ok"]
+    result = asyncio.run(tools.dispatch("browser_open", {}))
+    assert result["ok"]
+    assert result["saved_cookie_seed"] == ("not_configured" if binding == "unbound" else "requested")
 
 
 @pytest.mark.parametrize("drift", ["origin", "history", "revision", "target", "missing_binding"])

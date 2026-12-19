@@ -367,7 +367,7 @@ def test_turn_error_clears_autonomous_permissions(ctx, monkeypatch):
         action = db.scalar(select(AssistantTakeoverAction))
         data = manager._decrypt(db.get(AssistantSession, action.session_id))
         assert action.status == "failed"
-        assert data["_turn_outcomes"][action.request_id]["code"] == "provider_timeout"
+        assert data["_turn_outcomes"][action.request_id]["code"] == "operation_timeout"
         assert "_takeover" not in data and not data["target"]["workflow_consent"]
 
 

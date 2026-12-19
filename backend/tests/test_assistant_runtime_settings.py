@@ -322,7 +322,9 @@ def test_turn_timeout_exhaustion_releases_task_and_persists_safe_error(
     identifier = create(client)
     send(client, identifier)
     detail = wait(client, identifier)
-    assert "[provider_timeout]" in detail["messages"][-1]["content"]
+    content = detail["messages"][-1]["content"]
+    assert "[turn_timeout]" in content
+    assert "30 秒" in content and "等待模型响应头" in content
     assert cancelled.is_set() and not client.app.state.assistant_manager.tasks
     assert len(provider[1]) == 1
 

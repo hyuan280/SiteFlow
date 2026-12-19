@@ -607,6 +607,34 @@ def test_chromium_provider_rebinds_answer_input_before_fill(public_dns, monkeypa
     asyncio.run(run())
 
 
+@pytest.mark.parametrize('submit', [False, True])
+def test_chromium_captcha_without_native_form_can_fill_only(public_dns, monkeypatch, submit):
+    reader = AsyncMock(return_value=('ok', 'test-answer', '', {}))
+    monkeypatch.setattr(executor, '_read_captcha', reader)
+    html = '''<div class="login-form"><canvas id="image" width="90" height="35"></canvas>
+              <input id="code"><button id="submit" type="button"
+              onclick="this.dataset.clicked = 'yes'">Submit</button></div>'''
+
+    async def run():
+        async with chromium_fixture(html) as (browser, sid, origin, page, _):
+            config = {'image_selector': ['#image'], 'input_selector': ['#code']}
+            if submit:
+                config['submit_selector'] = ['#submit']
+            response = await browser.execute(sid, request('challenge.image_captcha', config, origin))
+            if submit:
+                assert response['status'] == 'error'
+                assert response['diagnostics']['reason'] == 'native_form_required'
+                reader.assert_not_awaited()
+                assert await page.locator('#code').input_value() == ''
+            else:
+                assert response['status'] == 'success', response
+                assert response['result']['submitted'] is False
+                reader.assert_awaited_once()
+                assert await page.locator('#code').input_value() == 'test-answer'
+            assert await page.locator('#submit').get_attribute('data-clicked') is None
+    asyncio.run(run())
+
+
 def test_chromium_private_iframe_rechecks_origin_after_provider(public_dns, monkeypatch):
     async def run():
         async with chromium_fixture('<iframe src="/frame"></iframe>', {"/frame": CAPTCHA, "/replacement": CAPTCHA}) as (browser, sid, origin, page, _):

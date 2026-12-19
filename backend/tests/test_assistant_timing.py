@@ -144,7 +144,7 @@ def test_real_turn_pauses_only_human_wait(execution, monkeypatch, kind, outcome,
             state["initial_deadline"] + state["paused"], abs=0.005)
         content = manager.detail(OWNER, sid)["messages"][-1]["content"]
         if outcome == "active_timeout":
-            assert "[provider_timeout]" in content
+            assert "[turn_timeout]" in content
             assert manager._worker.await_count == 1
             assert any(record["status"] == "unknown" for record in saved[RECORDS].values())
             manager._auto_title.assert_not_awaited()
@@ -195,7 +195,7 @@ def test_active_setup_time_is_not_paused(execution, monkeypatch):
         assert not load(execution).get(INTERACTION)
         assert not load(execution).get(LEDGER)
         assert not manager._active_turns and not manager.tasks
-        assert "[provider_timeout]" in manager.detail(OWNER, sid)["messages"][-1]["content"]
+        assert "[turn_timeout]" in manager.detail(OWNER, sid)["messages"][-1]["content"]
 
     asyncio.run(scenario())
 

@@ -936,6 +936,29 @@ def test_provider_failures_static_and_release_slot(assistant_client, provider, f
     assert not client.app.state.assistant_manager.tasks
 
 
+@pytest.mark.parametrize("phase", ["connect", "headers", "body"])
+def test_model_timeout_reports_phase_and_last_tool(assistant_client, provider, phase):
+    class StalledBody(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            yield b'{'
+            raise httpx.ReadTimeout(PRIVATE)
+
+    failure, expected = {
+        "connect": (httpx.ConnectTimeout(PRIVATE), "连接模型服务"),
+        "headers": (httpx.ReadTimeout(PRIVATE), "等待模型响应头"),
+        "body": (httpx.Response(200, stream=StalledBody()), "读取模型响应内容"),
+    }[phase]
+    identifier = create(assistant_client)
+    provider[0].extend([tool("list_features"), failure])
+    send(assistant_client, identifier)
+    detail = wait(assistant_client, identifier)
+    content = detail["messages"][-1]["content"]
+    assert "[provider_timeout]" in content and expected in content
+    assert "第 2 次请求" in content and "30 秒" in content
+    assert "list_features（成功）" in content
+    assert PRIVATE not in content and KEY not in content
+
+
 def test_exact_runtime_key_guard_before_input_persistence(assistant_client, provider):
     client = assistant_client
     identifier = create(client)

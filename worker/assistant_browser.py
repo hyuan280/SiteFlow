@@ -1571,6 +1571,7 @@ class AssistantBrowser:
         )
         from worker.assistant_runtime import AssistantPluginBroker, JobRuntime
         from worker.assistant_private import PrivateContext
+        from worker.assistant_step import NativeFormRequired
         from worker.vision import _result_request_active
         from worker.executor import _run_step
         from worker.secret_client import AssistantSecretContext
@@ -1724,6 +1725,9 @@ class AssistantBrowser:
             status, code, result = "error", "execution_timeout", {}
         except asyncio.CancelledError:
             status, code, result = "error", "execution_canceled", {}
+        except NativeFormRequired:
+            status, code, result = "error", "execution_error", {}
+            diagnostics["reason"] = "native_form_required"
         except Exception as exc:
             status, code, result = "error", "execution_error", {}
             diagnostics["reason"] = _exception_code(exc, code)
